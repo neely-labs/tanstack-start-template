@@ -451,7 +451,8 @@ const marked = (state: FakeState, issue: string, kind: string) =>
     comment.body.includes(`<!-- qualification:${kind} pr=57 -->`)
   );
 
-describe("the qualification workflow's apply step", () => {
+// oxlint-disable-next-line landmines-testing/no-flake-masking -- One real apply can exceed five seconds on hosted CI.
+describe("the qualification workflow's apply step", { timeout: 10_000 }, () => {
   afterAll(() => {
     fs.rmSync(temporary, { force: true, recursive: true });
   });
