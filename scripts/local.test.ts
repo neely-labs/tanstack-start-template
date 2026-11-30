@@ -25,8 +25,16 @@ for (const [key, value] of Object.entries(env)) {
   }
 }
 
-const { checkoutOf, devServer, processStart, readOwner, retire, status, stop } =
-  await import("./local.ts");
+const {
+  checkoutOf,
+  devServer,
+  parseLinuxStartTime,
+  processStart,
+  readOwner,
+  retire,
+  status,
+  stop,
+} = await import("./local.ts");
 
 const temporary: string[] = [];
 const children: ChildProcess[] = [];
@@ -42,7 +50,10 @@ function repositoryWithWorktree() {
 
   fs.mkdirSync(main);
   run("init", "--quiet");
-  fs.writeFileSync(path.join(main, ".gitignore"), ".local/\n.output/\n");
+  fs.writeFileSync(
+    path.join(main, ".gitignore"),
+    ".local/\n.output/\nnode_modules/\n"
+  );
   run("add", ".gitignore");
   run("commit", "-qm", "init");
   run("worktree", "add", "--quiet", path.join(dir, "other"));
@@ -65,6 +76,82 @@ const isAlive = (pid: number) => processStart(pid) !== undefined;
 
 const serverOf = (checkout: Checkout) =>
   status(checkout).resources["dev server"];
+
+const localScript = path.join(import.meta.dirname, "local.ts");
+
+function viteCheckout(checkout: Checkout) {
+  const modules = path.join(checkout.root, "node_modules");
+  fs.mkdirSync(modules);
+  fs.symlinkSync(
+    path.join(import.meta.dirname, "../node_modules/vite"),
+    path.join(modules, "vite"),
+    "dir"
+  );
+  fs.writeFileSync(
+    path.join(checkout.root, "index.html"),
+    "<p>Checkout is serving</p>"
+  );
+  execFileSync("git", ["add", "index.html"], { cwd: checkout.root, env });
+  execFileSync("git", ["commit", "-qm", "add app"], {
+    cwd: checkout.root,
+    env,
+  });
+}
+
+async function startFromShell(checkout: Checkout) {
+  const child = spawn(
+    "sh",
+    [
+      "-c",
+      '"$1" "$2" dev --detach --checkout "$3" && kill -KILL 0',
+      "sh",
+      process.execPath,
+      localScript,
+      checkout.root,
+    ],
+    {
+      cwd: checkout.root,
+      detached: true,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    }
+  );
+
+  let stdout = "";
+  let stderr = "";
+
+  child.stdout.on("data", (chunk: Buffer) => {
+    stdout += chunk.toString();
+  });
+
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await once(child, "close", {
+      signal: AbortSignal.timeout(4000),
+    });
+
+    if (child.signalCode !== "SIGKILL") {
+      throw new Error(
+        `Launcher failed to start the detached server: ${stderr}`
+      );
+    }
+
+    return stdout;
+  } finally {
+    if (
+      child.pid !== undefined &&
+      child.exitCode === null &&
+      child.signalCode === null
+    ) {
+      const closed = once(child, "close");
+      process.kill(-child.pid, "SIGTERM");
+      await closed;
+    }
+  }
+}
 
 /** Records `pid` as the checkout's server; a wrong start time marks reuse. */
 function own(checkout: Checkout, pid: number, startedAt = processStart(pid)) {
@@ -97,6 +184,47 @@ describe("local environment", () => {
       expect(checkout.appPort).toBeGreaterThanOrEqual(20_000);
       expect(checkout.appPort).toBeLessThan(25_000);
       expect(checkout.e2ePort).toBe(checkout.appPort + 5000);
+    }
+  });
+
+  it("serves after the launch shell exits and stops on request", async () => {
+    const [main] = repositoryWithWorktree();
+    viteCheckout(main);
+    const url = status(main).appUrl;
+
+    try {
+      await expect(startFromShell(main)).resolves.toContain(url);
+      expect(serverOf(main)).toMatchObject({ state: "running", url });
+      const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
+      await expect(response.text()).resolves.toContain("Checkout is serving");
+      expect(
+        fs.readFileSync(path.join(main.root, ".local/dev.log"), "utf-8")
+      ).toContain(url);
+
+      await stop(main);
+      await expect(
+        fetch(url, { signal: AbortSignal.timeout(2000) })
+      ).rejects.toThrow("fetch failed");
+    } finally {
+      await stop(main);
+    }
+  });
+
+  it("retires the detached server and its log", async () => {
+    const [main] = repositoryWithWorktree();
+    viteCheckout(main);
+    const url = status(main).appUrl;
+
+    try {
+      await startFromShell(main);
+      await retire(main);
+      expect(serverOf(main)).toStrictEqual({ state: "stopped" });
+      expect(fs.existsSync(path.join(main.root, ".local"))).toBeFalsy();
+      await expect(
+        fetch(url, { signal: AbortSignal.timeout(2000) })
+      ).rejects.toThrow("fetch failed");
+    } finally {
+      await stop(main);
     }
   });
 
@@ -174,6 +302,12 @@ describe("local environment", () => {
       "removed .local/owner.json",
     ]);
     await expect(stop(main)).resolves.toStrictEqual([]);
+  });
+
+  it("treats an unreaped Linux process as exited", () => {
+    const stat = `123 (vite) Z ${"0 ".repeat(18)}4242`;
+
+    expect(parseLinuxStartTime(stat)).toBeUndefined();
   });
 
   it("clears a reused record without signalling its process", async () => {
