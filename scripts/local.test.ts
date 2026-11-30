@@ -4,6 +4,7 @@ import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
@@ -99,23 +100,16 @@ function viteCheckout(checkout: Checkout) {
 }
 
 async function startFromShell(checkout: Checkout) {
-  const child = spawn(
-    "sh",
-    [
-      "-c",
-      '"$1" "$2" dev --detach --checkout "$3" && kill -KILL 0',
-      "sh",
-      process.execPath,
-      localScript,
-      checkout.root,
-    ],
-    {
-      cwd: checkout.root,
-      detached: true,
-      env,
-      stdio: ["ignore", "pipe", "pipe"],
-    }
-  );
+  const child = spawn("sh", ["-s"], {
+    cwd: checkout.root,
+    detached: true,
+    env: {
+      ...env,
+      LOCAL_TEST_NODE: process.execPath,
+      LOCAL_TEST_SCRIPT: localScript,
+    },
+    stdio: "pipe",
+  });
 
   let stdout = "";
   let stderr = "";
@@ -127,6 +121,10 @@ async function startFromShell(checkout: Checkout) {
   child.stderr.on("data", (chunk: Buffer) => {
     stderr += chunk.toString();
   });
+
+  child.stdin.end(
+    '"$LOCAL_TEST_NODE" "$LOCAL_TEST_SCRIPT" dev --detach --checkout . && kill -KILL 0\n'
+  );
 
   try {
     await once(child, "close", {
@@ -197,9 +195,13 @@ describe("local environment", () => {
       expect(serverOf(main)).toMatchObject({ state: "running", url });
       const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
       await expect(response.text()).resolves.toContain("Checkout is serving");
-      expect(
-        fs.readFileSync(path.join(main.root, ".local/dev.log"), "utf-8")
-      ).toContain(url);
+
+      const log = fs.readFileSync(
+        path.join(main.root, ".local/dev.log"),
+        "utf-8"
+      );
+
+      expect(stripVTControlCharacters(log)).toContain(url);
 
       await stop(main);
       await expect(
