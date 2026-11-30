@@ -223,7 +223,7 @@ pnpm exec playwright install chromium
 pnpm test:e2e
 ```
 
-Then start `pnpm dev:local` in the background, open the `appUrl` that `pnpm local:status --json` prints, and confirm the header, the page titles, and the footer show the new identity. It serves this checkout on its own port, so another project already on port 3000 does not get in the way. Then stop it with `pnpm local:stop`; [concurrent checkouts](concurrent-checkouts.md) covers these commands. A failed browser run retains screenshots and traces under `test-results/`; [investigate a failure](debugging.md) explains local inspection and CI artifacts.
+Run `pnpm dev:local --detach`, open the URL it prints, and confirm the header, the page titles, and the footer show the new identity. It serves this checkout on its own port, so another project already on port 3000 does not get in the way. Then stop it with `pnpm local:stop`. [Concurrent checkouts](concurrent-checkouts.md) covers these commands. A failed browser run retains screenshots and traces under `test-results/`. [Investigate a failure](debugging.md) explains local inspection and CI artifacts.
 
 For a repository created through GitHub's **Use this template** flow, open the repository's **Actions** tab. If GitHub says workflows are not being run, click **Enable Actions on this repository**. Run CI manually against the working branch or push another commit so GitHub receives a new event after Actions is enabled. GitHub Code Security and CodeQL are not required or enabled by this template.
 

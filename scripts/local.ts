@@ -30,7 +30,7 @@ export interface ResourceStatus {
  */
 export interface Resource {
   name: string;
-  setup: (checkout: Checkout) => Promise<void>;
+  setup: (checkout: Checkout, options?: { detach?: boolean }) => Promise<void>;
   status: (checkout: Checkout) => ResourceStatus;
   /** Returns one line per action taken, for the retirement report. */
   teardown: (checkout: Checkout) => Promise<string[]>;
@@ -80,6 +80,13 @@ function readOrEmpty(read: () => string) {
   }
 }
 
+export function parseLinuxStartTime(stat: string) {
+  // Fields after the parenthesized command name start at field 3.
+  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+
+  return fields[0] === "Z" ? undefined : fields[22 - 3];
+}
+
 /**
  * The process start time, which tells a reused process id apart. Linux reports
  * clock ticks since boot; `ps` there derives `lstart` from the wall clock,
@@ -89,8 +96,7 @@ export function processStart(pid: number) {
   const stat = readOrEmpty(() => fs.readFileSync(`/proc/${pid}/stat`, "utf-8"));
 
   if (stat) {
-    // Fields after the parenthesized command name start at field 3.
-    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[22 - 3];
+    return parseLinuxStartTime(stat);
   }
 
   const env = { ...process.env, LC_ALL: "C" };
@@ -168,6 +174,7 @@ function sendSignal(pid: number, name: NodeJS.Signals) {
 }
 
 const appUrl = (checkout: Checkout) => `http://localhost:${checkout.appPort}`;
+const devSignals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 /** Runs `task` while holding the checkout's exclusive start/stop/retire lock. */
 async function withLock<T>(checkout: Checkout, task: () => T | Promise<T>) {
@@ -189,8 +196,41 @@ async function withLock<T>(checkout: Checkout, task: () => T | Promise<T>) {
   }
 }
 
+const devLog = (checkout: Checkout) =>
+  path.join(path.dirname(checkout.ownerFile), "dev.log");
+
+function spawnVite(checkout: Checkout, detach: boolean) {
+  const port = String(checkout.appPort);
+
+  if (!detach) {
+    const vite = path.join(checkout.root, "node_modules/vite/bin/vite.js");
+
+    return spawn(
+      process.execPath,
+      [vite, "dev", "--port", port, "--strictPort"],
+      {
+        cwd: checkout.root,
+        stdio: "inherit",
+      }
+    );
+  }
+
+  const worker = path.join(import.meta.dirname, "local-vite.ts");
+  const log = fs.openSync(devLog(checkout), "w");
+
+  try {
+    return spawn(process.execPath, [worker, appUrl(checkout)], {
+      cwd: checkout.root,
+      detached: true,
+      stdio: ["ignore", log, log, "ipc"],
+    });
+  } finally {
+    fs.closeSync(log);
+  }
+}
+
 /** Checks ownership, starts Vite, and records it; callers hold the lock. */
-function startVite(checkout: Checkout) {
+async function startVite(checkout: Checkout, detach: boolean) {
   const own = readOwner(checkout);
 
   if (own && serverState(own) === "running") {
@@ -204,30 +244,88 @@ function startVite(checkout: Checkout) {
     throw new Error(`Port ${other.appPort} belongs to ${other.root}. ${fix}`);
   }
 
-  const vite = path.join(checkout.root, "node_modules/vite/bin/vite.js");
-  const args = [vite, "dev", "--port", String(checkout.appPort)];
-
-  const child = spawn(process.execPath, [...args, "--strictPort"], {
-    cwd: checkout.root,
-    stdio: "inherit",
-  });
-
-  const pid = child.pid ?? 0;
   const commit = git(checkout.root, "rev-parse", "HEAD");
+  const child = spawnVite(checkout, detach);
+  await once(child, "spawn");
+  const pid = child.pid ?? 0;
   const startedAt = processStart(pid) ?? "";
   const { appPort, e2ePort, root } = checkout;
   const owner: Owner = { appPort, commit, e2ePort, pid, root, startedAt };
-  fs.writeFileSync(checkout.ownerFile, `${JSON.stringify(owner, null, 2)}\n`);
+
+  try {
+    fs.writeFileSync(checkout.ownerFile, `${JSON.stringify(owner, null, 2)}\n`);
+  } catch (error) {
+    child.kill();
+    throw error;
+  }
 
   return child;
 }
 
+async function startDetachedVite(checkout: Checkout) {
+  const startup = new AbortController();
+  const signal = AbortSignal.any([AbortSignal.timeout(30_000), startup.signal]);
+  let started = false;
+
+  const interrupt = (name: NodeJS.Signals) => {
+    startup.abort(new Error(`Vite startup interrupted by ${name}.`));
+  };
+
+  for (const name of devSignals) {
+    process.on(name, interrupt);
+  }
+
+  try {
+    const child = await startVite(checkout, true);
+    started = true;
+
+    const onExit = () => {
+      startup.abort(new Error("Vite exited during startup."));
+    };
+
+    child.once("exit", onExit);
+    const messages: unknown[] = await once(child, "message", { signal });
+
+    if (messages[0] !== "ready") {
+      throw new Error("Vite sent an unexpected startup message.");
+    }
+
+    child.disconnect();
+    child.off("exit", onExit);
+    child.unref();
+  } catch (error) {
+    if (!started) {
+      throw error;
+    }
+
+    const cause: unknown = signal.aborted ? signal.reason : error;
+    const reason = cause instanceof Error ? cause.message : String(cause);
+
+    await devServer.teardown(checkout);
+
+    throw new Error(
+      `Could not start ${appUrl(checkout)}. ${reason} See ${devLog(checkout)}.`,
+      { cause: error }
+    );
+  } finally {
+    for (const name of devSignals) {
+      process.off(name, interrupt);
+    }
+  }
+}
+
 export const devServer: Resource = {
   name: "dev server",
-  async setup(checkout) {
-    const child = await withLock(checkout, () => startVite(checkout));
+  async setup(checkout, { detach = false } = {}) {
+    if (detach) {
+      await withLock(checkout, () => startDetachedVite(checkout));
 
-    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+      return;
+    }
+
+    const child = await withLock(checkout, () => startVite(checkout, false));
+
+    for (const signal of devSignals) {
       process.on(signal, () => {
         child.kill(signal);
       });
@@ -297,7 +395,7 @@ export const devServer: Resource = {
 
 /**
  * Set up in order and torn down in reverse. Register new resources before
- * `devServer`: its setup runs the server in the foreground until it exits.
+ * `devServer`: foreground setup blocks until the server exits.
  */
 export const resources: Resource[] = [devServer];
 
@@ -349,6 +447,11 @@ export async function retire(checkout: Checkout) {
       }
     }
 
+    if (fs.existsSync(devLog(checkout))) {
+      fs.rmSync(devLog(checkout));
+      done.push("removed .local/dev.log");
+    }
+
     return done;
   });
 
@@ -372,11 +475,20 @@ async function main(command: string | undefined, args: string[]) {
   const checkout = checkoutOf(git(dir, "rev-parse", "--show-toplevel"));
 
   if (command === "dev") {
-    console.log(`${checkout.root} serves ${appUrl(checkout)}`);
+    const detach = args.includes("--detach");
+    const message = `${checkout.root} serves ${appUrl(checkout)}`;
+
+    if (!detach) {
+      console.log(message);
+    }
 
     for (const resource of resources) {
       // oxlint-disable-next-line no-await-in-loop -- dependency order.
-      await resource.setup(checkout);
+      await resource.setup(checkout, { detach });
+    }
+
+    if (detach) {
+      console.log(message);
     }
   } else if (command === "status") {
     const report = status(checkout);
@@ -402,7 +514,7 @@ async function main(command: string | undefined, args: string[]) {
     console.log([`Retired ${checkout.root}`, ...lines].join("\n"));
   } else {
     throw new Error(
-      "Usage: local.ts <dev|status|stop|retire> [--json] [--checkout <path>]"
+      "Usage: local.ts <dev|status|stop|retire> [--detach] [--json] [--checkout <path>]"
     );
   }
 }
