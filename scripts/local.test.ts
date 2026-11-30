@@ -228,6 +228,80 @@ describe("local environment", () => {
     }
   });
 
+  it("clears ownership and permits retry when detached startup is interrupted", async () => {
+    const [main] = repositoryWithWorktree();
+    viteCheckout(main);
+    const url = status(main).appUrl;
+    const local = path.dirname(main.ownerFile);
+    const waiting = path.join(local, "probe-waiting");
+    const lock = path.join(local, "lock");
+    const config = path.join(main.root, "vite.config.mjs");
+
+    fs.writeFileSync(
+      config,
+      `
+      import { writeFileSync } from "node:fs";
+
+      export default { plugins: [{
+        name: "hold-readiness-response",
+        configureServer(server) {
+          server.middlewares.use(() => writeFileSync(".local/probe-waiting", ""));
+        }
+      }] };
+    `
+    );
+
+    const child = spawn(
+      process.execPath,
+      [localScript, "dev", "--detach", "--checkout", main.root],
+      { cwd: main.root, env, stdio: ["ignore", "pipe", "ignore"] }
+    );
+
+    const closed = once(child, "close");
+    let stdout = "";
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+
+    try {
+      await vi.waitFor(() => {
+        expect(fs.existsSync(waiting)).toBeTruthy();
+      });
+      const owner = readOwner(main);
+
+      if (!owner) {
+        throw new Error("The pending launcher did not record its worker.");
+      }
+
+      child.kill("SIGINT");
+      await closed;
+
+      expect({
+        exitCode: child.exitCode,
+        lock: fs.existsSync(lock),
+        owner: readOwner(main),
+        stdout,
+        workerRunning: processStart(owner.pid) === owner.startedAt,
+      }).toStrictEqual({
+        exitCode: 1,
+        lock: false,
+        owner: undefined,
+        stdout: "",
+        workerRunning: false,
+      });
+
+      fs.rmSync(config);
+      await expect(startFromShell(main)).resolves.toContain(url);
+    } finally {
+      child.kill("SIGTERM");
+      await closed;
+      // Even a launcher that strands its lock must not leak the fixture worker.
+      fs.rmSync(lock, { force: true, recursive: true });
+      await stop(main);
+    }
+  });
+
   it("retires only the owned process and its build output", async () => {
     const [main, other] = repositoryWithWorktree();
     const [mine, theirs] = [startProcess(), startProcess()];
