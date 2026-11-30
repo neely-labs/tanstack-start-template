@@ -274,8 +274,12 @@ describe("local environment", () => {
         throw new Error("The pending launcher did not record its worker.");
       }
 
+      const interrupted = once(child, "close", {
+        signal: AbortSignal.timeout(2000),
+      });
+
       child.kill("SIGINT");
-      await closed;
+      await interrupted;
 
       expect({
         exitCode: child.exitCode,
@@ -294,7 +298,7 @@ describe("local environment", () => {
       fs.rmSync(config);
       await expect(startFromShell(main)).resolves.toContain(url);
     } finally {
-      child.kill("SIGTERM");
+      child.kill("SIGKILL");
       await closed;
       // Even a launcher that strands its lock must not leak the fixture worker.
       fs.rmSync(lock, { force: true, recursive: true });
