@@ -34,6 +34,10 @@ pnpm exec fallow list --entry-points --production
 
 - **Health and clones.** The router imports `src/routeTree.gen.ts`. Keep it in the import graph and exclude it from health and clone reports. Clone detection skips common test paths by default, even in full scope. These commands use estimated coverage for complexity risk. Compare findings within the same scope and coverage model.
 
+## Agent instructions
+
+`AGENTS.md` is the only instruction file. By default, current Claude Code reads it only when no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` sits in the working directory or above it; older versions and some sessions skip it entirely. To keep a personal `CLAUDE.local.md` and still load `AGENTS.md`, set **Project instructions** to `claude-md-and-agents-md` in `/config`; project settings files cannot set it. See [Claude Code's AGENTS.md rules](https://code.claude.com/docs/en/memory#agents-md).
+
 ## Skills
 
 The template commits the [`flow-walk`](https://github.com/nick-neely/agent-skills/tree/main/skills/flow-walk) skill for [flow walks](agents/delivery.md#flow-walk). The skills CLI owns `.agents/skills/flow-walk/`, its copy for Claude Code in `.claude/skills/`, and `skills-lock.json`, which records the source. `npx skills update flow-walk -p` rewrites both copies; review and commit the diff. `scripts/skills.test.ts` checks that both folders hold exactly the locked skills and that the copies match. Remove it with `npx skills remove flow-walk`.
