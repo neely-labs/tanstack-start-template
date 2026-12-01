@@ -20,7 +20,7 @@ In two rehearsals, fresh agents took a one-paragraph idea from this template to 
 
 ## Get started
 
-Use Node.js 24.15 or newer in the 24.x line and pnpm 12.15.0. If needed, install pnpm with `npx get-pnpm 12.15.0`.
+Use Node.js 24.15 or newer in the 24.x line and pnpm 12.25.1. If needed, install pnpm with `npx get-pnpm 12.25.1`.
 
 ```bash
 pnpm install
