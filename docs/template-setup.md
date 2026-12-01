@@ -112,7 +112,7 @@ Ends when `pnpm build && pnpm seo:verify` passes, which checks the rendered soci
 
 For Vercel, make no code change. During import, set Vercel's **Framework Preset** to **TanStack Start** and keep its generated build and output settings. The `nitro()` plugin in `vite.config.ts` produces the Vercel server output.
 
-For Cloudflare Workers, set the preset on the Nitro plugin in `vite.config.ts`, following [the deployment guide](deployment.md#cloudflare-workers).
+For Cloudflare Workers, make no code change. Set the preset in the build, following [the deployment guide](deployment.md#cloudflare-workers).
 
 For an undecided host, make no code change. The deployment gate in step 7 stays deferred until a host is chosen.
 

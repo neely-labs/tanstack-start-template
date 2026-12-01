@@ -18,18 +18,18 @@ If merges should wait for the Vercel preview, follow the [optional deployment ru
 
 ## Cloudflare Workers
 
-Add the Cloudflare preset to the existing Nitro configuration, preserving the route rules and prerender options:
-
-```diff
-     nitro({
-+      preset: "cloudflare-module",
-       routeRules: { "/**": { headers: securityHeaders } },
-```
-
-`pnpm build` prerenders through Wrangler and writes `.output/server/wrangler.json` with Node compatibility and static-asset bindings. Deploy that output:
+Select the Cloudflare preset for the build only, in the host's build settings or the build command:
 
 ```bash
-cd .output/server && npx wrangler deploy
+NITRO_PRESET=cloudflare-module pnpm build
+```
+
+Keep the preset out of `vite.config.ts`. There it also moves `pnpm dev` into Cloudflare's Miniflare runtime, which the template does not install and which does not render the app.
+
+Nitro prerenders the public pages itself and writes `.output/server/wrangler.json` with the worker entry and the static-asset binding. It also writes `.wrangler/deploy/config.json`, which points Wrangler at that file, so deploy from the project root:
+
+```bash
+npx wrangler deploy
 ```
 
 For a required deployment gate, wait until the chosen Cloudflare integration emits a stable GitHub environment, then use that exact name in the rule.
