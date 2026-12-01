@@ -36,7 +36,7 @@ pnpm exec fallow list --entry-points --production
 
 ## Agent instructions
 
-`AGENTS.md` is the only instruction file. Claude Code v2.1.277 and later reads it when no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` sits in the working directory or above it. Any of those replaces `AGENTS.md` for that session, so a personal `CLAUDE.local.md` needs **Project instructions** set to `claude-md-and-agents-md` in `/config`; project settings files cannot set it. See [Claude Code's AGENTS.md rules](https://code.claude.com/docs/en/memory#agents-md).
+`AGENTS.md` is the only instruction file. By default, current Claude Code reads it only when no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` sits in the working directory or above it; older versions and some sessions skip it entirely. To keep a personal `CLAUDE.local.md` and still load `AGENTS.md`, set **Project instructions** to `claude-md-and-agents-md` in `/config`; project settings files cannot set it. See [Claude Code's AGENTS.md rules](https://code.claude.com/docs/en/memory#agents-md).
 
 ## Skills
 
