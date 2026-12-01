@@ -61,6 +61,10 @@ const config = defineConfig({
     tailwindcss(),
     tanstackStart(),
     nitro({
+      // Fail with the install command instead of installing a missing
+      // optional package such as unstorage, so every dependency is added on
+      // purpose. Nitro already behaves this way in CI.
+      deps: { install: false },
       routeRules: { "/**": { headers: securityHeaders } },
       // Nitro must prerender before it freezes its public-asset manifest.
       // Start's later prerender step leaves these files unserved on Node.
