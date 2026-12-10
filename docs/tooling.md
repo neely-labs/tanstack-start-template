@@ -64,6 +64,7 @@ gh label create awaiting-qualification --repo "$repo" --force --color FBCA04 --d
 gh label create wontfix --repo "$repo" --force --color FFFFFF --description "This will not be worked on"
 gh label create bug --repo "$repo" --force --color D73A4A --description "Something isn't working"
 gh label create flaky --repo "$repo" --force --color D93F0B --description "A test that fails and then passes on the same code"
+gh label create prototype --repo "$repo" --force --color C5DEF5 --description "Design questions to settle with a prototype"
 gh label list --repo "$repo" --limit 100
 ```
 
