@@ -27,4 +27,4 @@ Category labels describe the kind of work and sit alongside the state label.
 | `flaky` | A test that fails and then passes on the same code |
 | `prototype` | Has design questions to settle with a prototype, as the whole work or as a first step before delivery |
 
-A delivery issue can carry `prototype` and settle its questions before building, or a separate `prototype` issue can block it. The Wayfinder skill's `wayfinder:prototype` marks only a child of a Wayfinder map; `prototype` marks any other issue.
+A delivery issue can carry `prototype` and settle its questions before building, or a separate `prototype` issue can block it.
