@@ -37,7 +37,7 @@ describe("the state-label list", () => {
     ].map((match) => match.groups?.name);
 
     const categories = new Set(tableColumn("Category labels", 1));
-    expect(categories).toStrictEqual(new Set(["bug", "flaky"]));
+    expect(categories).toStrictEqual(new Set(["bug", "flaky", "prototype"]));
 
     const states = created.flatMap((name) =>
       name === undefined || categories.has(name) ? [] : name
